@@ -175,6 +175,9 @@ export class AppUI {
     });
 
     socket.on('room_state', (room) => {
+      if (!this.localPlayerId || !room.players.some((p) => p.playerId === this.localPlayerId)) {
+        return;
+      }
       const nextRole = room.players.find((p) => p.playerId === this.localPlayerId)?.role ?? null;
       if (
         this.room &&
@@ -213,6 +216,7 @@ export class AppUI {
     });
 
     socket.on('game_started', ({ mode, level, snapshot }) => {
+      if (!this.room || this.isLocalPractice) return;
       this.currentLevel = level;
       this.latestSnapshot = snapshot;
       this.lastResult = null;
@@ -234,6 +238,7 @@ export class AppUI {
     });
 
     socket.on('physics_snapshot', (snap) => {
+      if (!this.room || this.isLocalPractice) return;
       this.latestSnapshot = snap;
       this.scene.applySnapshot(snap);
       if (snap.tick % 4 === 0) {
@@ -242,14 +247,17 @@ export class AppUI {
     });
 
     socket.on('game_event', (ev) => {
+      if (!this.room || this.isLocalPractice) return;
       this.scene.handleGameEvent(ev);
     });
 
     socket.on('emote_event', ({ who, expr, label }) => {
+      if (!this.room || this.isLocalPractice) return;
       this.scene.showEmote(who, expr, label);
     });
 
     socket.on('level_result', (result) => {
+      if (!this.room || this.isLocalPractice) return;
       this.lastResult = result;
       this.screen = result.outcome === 'complete' ? 'level_complete' : 'game_over';
       crazyGames.gameplayStop();
