@@ -1,14 +1,17 @@
 import {
   ADVENTURE_LEVELS,
+  CHAOS_LEVELS,
   CHAOS_VARIANTS,
   CharacterExpression,
   CharacterId,
   COSMETIC_CATALOG,
   CosmeticId,
+  ENDLESS_LEVEL,
   GameMode,
   LevelDef,
   LevelResultPayload,
   PhysicsSnapshot,
+  PhysicsWorld,
   PlayerRole,
   RoomState,
 } from '@two-hands/shared';
@@ -50,9 +53,18 @@ export class AppUI {
   private toastMsg: string | null = null;
   private toastTimer: number | null = null;
   private forceTouchControls = false;
+  private tutorialsVisible = true;
+
+  private isLocalPractice = false;
+  private localMode: GameMode = 'adventure';
+  private localLevelIndex = 0;
+  private localChaosVariant = 0;
+  private localWorld: PhysicsWorld | null = null;
+  private localLoopTimer: number | null = null;
 
   private joinCodeInput = '';
   private socketConnected = false;
+  private lastKnownRole: PlayerRole | null = null;
 
   constructor(root: HTMLElement, scene: GameScene) {
     this.root = root;
@@ -71,10 +83,14 @@ export class AppUI {
   private async boot(): Promise<void> {
     this.render();
     await crazyGames.init();
+    crazyGames.loadingStart();
 
     soundEngine.setPlatformMuted(crazyGames.isPlatformAudioMuted());
     crazyGames.onMuteChange((muted) => {
       soundEngine.setPlatformMuted(muted);
+      this.render();
+    });
+    crazyGames.onChatDisableChange(() => {
       this.render();
     });
 
@@ -100,26 +116,34 @@ export class AppUI {
       }
     });
 
-    // Brief polished loading moment for portraits & audio setup
     setTimeout(() => {
       this.screen = 'menu';
+      crazyGames.loadingStop();
       soundEngine.startMusic('menu');
       this.render();
       if (inviteRoom && socket.connected) {
         this.joinRoom(inviteRoom);
+      } else if (crazyGames.isInstantMultiplayer() && socket.connected) {
+        this.quickMatch();
       }
-    }, 850);
+    }, 550);
   }
 
   private bindInputEmitters(): void {
     this.scene.bindInputEmitters(
       (mover) => {
-        if (this.room && this.screen === 'gameplay' && !this.showPauseMenu) {
+        if (this.screen !== 'gameplay' || this.showPauseMenu) return;
+        if (this.isLocalPractice && this.localWorld) {
+          this.localWorld.setMoverInput(mover);
+        } else if (this.room) {
           socket.emit('mover_input', mover);
         }
       },
       (arms) => {
-        if (this.room && this.screen === 'gameplay' && !this.showPauseMenu) {
+        if (this.screen !== 'gameplay' || this.showPauseMenu) return;
+        if (this.isLocalPractice && this.localWorld) {
+          this.localWorld.setArmsInput(arms);
+        } else if (this.room) {
           socket.emit('arms_input', arms);
         }
       }
@@ -151,6 +175,20 @@ export class AppUI {
     });
 
     socket.on('room_state', (room) => {
+      const nextRole = room.players.find((p) => p.playerId === this.localPlayerId)?.role ?? null;
+      if (
+        this.room &&
+        this.room.roomCode === room.roomCode &&
+        room.status === 'lobby' &&
+        this.lastKnownRole &&
+        nextRole &&
+        this.lastKnownRole !== nextRole
+      ) {
+        this.showToast(
+          `Switched to ${nextRole === 'mover' ? 'Milo (Movement)' : 'Theo (Arms)'} — click Ready Up when set!`
+        );
+      }
+      this.lastKnownRole = nextRole;
       this.room = room;
       if (room.status === 'lobby' && this.screen !== 'lobby') {
         this.screen = 'lobby';
@@ -162,9 +200,13 @@ export class AppUI {
       }
       if (room.status === 'paused') {
         this.scene.setPaused(true);
+        crazyGames.gameplayStop();
       } else if (room.status === 'playing') {
         this.scene.setPaused(false);
         this.showPauseMenu = false;
+        if (this.screen === 'gameplay') {
+          crazyGames.gameplayStart();
+        }
       }
       this.syncCrazyGamesRoom();
       this.render();
@@ -182,7 +224,8 @@ export class AppUI {
       const miloPlayer = this.room?.players.find((p) => p.role === 'mover');
       const theoPlayer = this.room?.players.find((p) => p.role === 'arms');
       this.scene.setCosmetics(miloPlayer?.cosmetics ?? [], theoPlayer?.cosmetics ?? []);
-      this.scene.startLevel(level, snapshot, myRole);
+      this.scene.setTutorialsVisible(this.tutorialsVisible);
+      this.scene.startLevel(level, snapshot, myRole, false);
 
       crazyGames.gameplayStart();
       this.syncCrazyGamesRoom();
@@ -210,6 +253,7 @@ export class AppUI {
       this.lastResult = result;
       this.screen = result.outcome === 'complete' ? 'level_complete' : 'game_over';
       crazyGames.gameplayStop();
+      if (result.outcome === 'complete') crazyGames.happytime();
       soundEngine.play(result.outcome === 'complete' ? 'victory' : 'game_over');
       soundEngine.startMusic('menu');
 
@@ -289,8 +333,43 @@ export class AppUI {
         }
         this.room = res.room;
         this.localPlayerId = res.playerId;
+        this.lastKnownRole = this.getLocalRole();
         this.screen = 'lobby';
         this.syncCrazyGamesRoom();
+        this.render();
+      }
+    );
+  }
+
+  private quickMatch(): void {
+    soundEngine.unlock();
+    soundEngine.play('click');
+    if (!socket.connected) {
+      this.showToast('Connecting to multiplayer server...');
+      return;
+    }
+    socket.emit(
+      'quick_match',
+      {
+        playerName: this.prefs.playerName || 'Player',
+        cosmetics: this.prefs.equippedCosmetics,
+      },
+      (res) => {
+        if (!res.ok || !res.room || !res.playerId) {
+          this.showToast(res.error || 'Could not find match right now.');
+          return;
+        }
+        this.stopLocalPractice();
+        this.room = res.room;
+        this.localPlayerId = res.playerId;
+        this.lastKnownRole = this.getLocalRole();
+        this.screen = 'lobby';
+        this.syncCrazyGamesRoom();
+        this.showToast(
+          res.matched
+            ? 'Matched with an online teammate! Click Ready Up!'
+            : 'Waiting in public room for an online teammate...'
+        );
         this.render();
       }
     );
@@ -322,6 +401,7 @@ export class AppUI {
         }
         this.room = res.room;
         this.localPlayerId = res.playerId;
+        this.lastKnownRole = this.getLocalRole();
         this.screen = 'lobby';
         this.syncCrazyGamesRoom();
         this.render();
@@ -329,13 +409,157 @@ export class AppUI {
     );
   }
 
-  private leaveRoom(): void {
+  private startLocalPractice(mode?: GameMode, levelIdx?: number, chaosVar?: number): void {
+    soundEngine.unlock();
     soundEngine.play('click');
-    socket.emit('leave_room');
-    crazyGames.gameplayStop();
-    crazyGames.leftRoom();
+    this.stopLocalPractice();
+    if (mode) this.localMode = mode;
+    if (typeof levelIdx === 'number') this.localLevelIndex = levelIdx;
+    if (typeof chaosVar === 'number') this.localChaosVariant = chaosVar;
+
     this.room = null;
     this.localPlayerId = null;
+    this.isLocalPractice = true;
+    this.showPauseMenu = false;
+    this.disconnectNotice = null;
+    this.lastResult = null;
+
+    const level: LevelDef =
+      this.localMode === 'endless'
+        ? ENDLESS_LEVEL
+        : this.localMode === 'chaos'
+        ? CHAOS_LEVELS[this.localChaosVariant % CHAOS_LEVELS.length]
+        : ADVENTURE_LEVELS[this.localLevelIndex % ADVENTURE_LEVELS.length];
+
+    const world = new PhysicsWorld(this.localMode, level, {
+      onEvent: (ev) => {
+        if (this.isLocalPractice) this.scene.handleGameEvent(ev);
+      },
+      onLevelComplete: (score, collectiblesTaken, elapsedMs) => {
+        this.finishLocalMatch('complete', score, collectiblesTaken, elapsedMs);
+      },
+      onGameOver: (reason, score, collectiblesTaken, elapsedMs) => {
+        this.finishLocalMatch('game_over', score, collectiblesTaken, elapsedMs, reason);
+      },
+    });
+
+    this.localWorld = world;
+    this.currentLevel = level;
+    const snap = world.getSnapshot();
+    this.latestSnapshot = snap;
+    this.screen = 'gameplay';
+
+    this.scene.setCosmetics(this.prefs.equippedCosmetics, this.prefs.equippedCosmetics);
+    this.scene.setTutorialsVisible(this.tutorialsVisible);
+    this.scene.startLevel(level, snap, 'mover', true);
+    crazyGames.gameplayStart();
+    soundEngine.startMusic(this.localMode === 'adventure' ? 'adventure' : 'chaos');
+    this.render();
+
+    let lastTime = performance.now();
+    let accum = 0;
+    const STEP_MS = 1000 / 60;
+    let hudTick = 0;
+
+    this.localLoopTimer = window.setInterval(() => {
+      if (!this.isLocalPractice || !this.localWorld || this.showPauseMenu) {
+        lastTime = performance.now();
+        return;
+      }
+      const now = performance.now();
+      const dt = Math.min(80, Math.max(0, now - lastTime));
+      lastTime = now;
+      accum += dt;
+
+      let stepped = false;
+      let guard = 0;
+      while (accum >= STEP_MS && guard < 4) {
+        this.localWorld.step();
+        accum -= STEP_MS;
+        stepped = true;
+        guard++;
+      }
+      if (stepped && this.localWorld) {
+        const nextSnap = this.localWorld.getSnapshot();
+        this.latestSnapshot = nextSnap;
+        this.scene.applySnapshot(nextSnap);
+        hudTick++;
+        if (hudTick % 4 === 0) this.updateHudOnly();
+      }
+    }, 16);
+  }
+
+  private finishLocalMatch(
+    outcome: 'complete' | 'game_over',
+    score: number,
+    collectiblesTaken: string[],
+    elapsedMs: number,
+    reason?: string
+  ): void {
+    this.stopLocalLoopOnly();
+    if (!this.currentLevel) return;
+    let stars = 0;
+    let isNewBest = false;
+    if (outcome === 'complete') {
+      stars = 1;
+      if (elapsedMs <= this.currentLevel.parTimeSec * 1000) stars++;
+      if (collectiblesTaken.length >= this.currentLevel.collectibles.length) stars++;
+      const key = `${this.localMode}_${this.localLevelIndex}`;
+      this.prefs.bestScores[key] = Math.max(this.prefs.bestScores[key] ?? 0, score);
+      this.prefs.bestStars[key] = Math.max(this.prefs.bestStars[key] ?? 0, stars);
+    }
+    if (this.localMode === 'endless' && score > this.prefs.bestEndlessScore) {
+      this.prefs.bestEndlessScore = score;
+      isNewBest = true;
+    }
+    savePrefs(this.prefs);
+
+    this.lastResult = {
+      outcome,
+      mode: this.localMode,
+      levelIndex: this.localLevelIndex,
+      levelName: this.currentLevel.name,
+      stars,
+      score,
+      elapsedMs: Math.round(elapsedMs),
+      collectiblesCount: collectiblesTaken.length,
+      totalCollectibles: this.currentLevel.collectibles.length,
+      reason,
+      isNewBest,
+    };
+    this.screen = outcome === 'complete' ? 'level_complete' : 'game_over';
+    crazyGames.gameplayStop();
+    if (outcome === 'complete') crazyGames.happytime();
+    soundEngine.play(outcome === 'complete' ? 'victory' : 'game_over');
+    soundEngine.startMusic('menu');
+    this.render();
+  }
+
+  private stopLocalLoopOnly(): void {
+    if (this.localLoopTimer !== null) {
+      window.clearInterval(this.localLoopTimer);
+      this.localLoopTimer = null;
+    }
+  }
+
+  private stopLocalPractice(): void {
+    this.stopLocalLoopOnly();
+    this.localWorld = null;
+    this.isLocalPractice = false;
+  }
+
+  private leaveRoom(): void {
+    soundEngine.play('click');
+    if (this.isLocalPractice) {
+      this.stopLocalPractice();
+    } else {
+      socket.emit('leave_room');
+      crazyGames.leftRoom();
+    }
+    crazyGames.gameplayStop();
+    this.room = null;
+    this.localPlayerId = null;
+    this.lastKnownRole = null;
     this.currentLevel = null;
     this.latestSnapshot = null;
     this.screen = 'menu';
@@ -350,6 +574,7 @@ export class AppUI {
     const starsEl = document.getElementById('hud-stars');
     const progEl = document.getElementById('hud-progress-fill');
     const timerEl = document.getElementById('hud-timer');
+    const livesEl = document.getElementById('hud-lives');
     const miloBadge = document.getElementById('hud-milo-expr');
     const theoBadge = document.getElementById('hud-theo-expr');
     const disasterEl = document.getElementById('hud-disaster');
@@ -361,6 +586,9 @@ export class AppUI {
     if (timerEl) {
       const ms = s.timeRemainingMs !== null ? s.timeRemainingMs : s.elapsedMs;
       timerEl.textContent = `${(ms / 1000).toFixed(1)}s`;
+    }
+    if (livesEl) {
+      livesEl.textContent = '❤️'.repeat(Math.max(0, s.lives)) + '🖤'.repeat(Math.max(0, s.maxLives - s.lives));
     }
     if (miloBadge) miloBadge.textContent = EXPR_EMOJI[s.creature.miloExpr] ?? '😄';
     if (theoBadge) theoBadge.textContent = EXPR_EMOJI[s.creature.theoExpr] ?? '😄';
@@ -434,47 +662,52 @@ export class AppUI {
     return `
       <div class="screen-wrap">
         <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-            <span style="font-size:0.85rem;font-weight:800;color:${this.socketConnected ? '#06d6a0' : '#ff595e'};">
-              ● ${this.socketConnected ? 'Server Online' : 'Connecting...'}
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;">
+            <span style="font-size:0.84rem;font-weight:800;color:${this.socketConnected ? '#06d6a0' : '#ffb703'};">
+              ● ${this.socketConnected ? 'Online Multiplayer Ready' : 'Connecting to Online Server...'}
             </span>
-            <span style="font-size:0.9rem;font-weight:800;color:#ffd166;">
+            <span style="font-size:0.86rem;font-weight:800;color:#ffd166;">
               ⭐ Stars: ${totalStars} &nbsp;|&nbsp; 🏆 Endless Best: ${this.prefs.bestEndlessScore}
             </span>
           </div>
 
           <h1 class="logo-title">TWO HANDS, ONE DISASTER</h1>
-          <p class="subtitle">Team up online! Milo steers the feet, Theo grabs with both arms!</p>
+          <p class="subtitle">Two players control ONE wobbly creature! Milo steers &amp; jumps · Theo grabs &amp; throws.</p>
 
           <div class="duo-showcase">
             <div class="char-badge milo">
               <img class="portrait" src="./assets/milo-portrait.jpg" alt="Milo" />
               <div>
-                <div style="font-family:Fredoka,sans-serif;font-size:1.15rem;color:#ffb703;">MILO (Player 1)</div>
-                <div style="font-size:0.85rem;color:#cbbde2;">Walk, Run, Jump &amp; Balance<br/><code>WASD</code> + <code>Space</code></div>
+                <div style="font-family:Fredoka,sans-serif;font-size:1.05rem;color:#ffb703;">MILO (Legs)</div>
+                <div style="font-size:0.82rem;color:#cbbde2;">Walk, Sprint &amp; Jump<br/><code>WASD</code> + <code>Space</code> · <code>L-Shift</code></div>
               </div>
             </div>
             <div class="char-badge theo">
               <img class="portrait" src="./assets/theo-portrait.jpg" alt="Theo" />
               <div>
-                <div style="font-family:Fredoka,sans-serif;font-size:1.15rem;color:#72efdd;">THEO (Player 2)</div>
-                <div style="font-size:0.85rem;color:#cbbde2;">Aim Arms, Grab, Pull &amp; Throw<br/><code>Arrows</code> + <code>Right Shift</code></div>
+                <div style="font-family:Fredoka,sans-serif;font-size:1.05rem;color:#72efdd;">THEO (Arms)</div>
+                <div style="font-size:0.82rem;color:#cbbde2;">Aim, Grab &amp; Throw<br/><code>Arrows</code> + <code>R-Shift</code> / <code>Enter</code></div>
               </div>
             </div>
           </div>
 
-          <div class="grid-2" style="margin-top:8px;">
+          <div class="grid-2" style="margin-top:6px;">
             <div class="panel">
-              <div style="font-weight:800;margin-bottom:8px;">Your Nickname</div>
-              <input id="input-player-name" type="text" maxlength="18" value="${this.escape(this.prefs.playerName)}" style="width:100%;margin-bottom:10px;" />
-              <button id="btn-create-room" class="btn-primary" style="width:100%;">✨ Create Online Room</button>
+              <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+                <input id="input-player-name" type="text" maxlength="18" placeholder="Your Nickname" value="${this.escape(this.prefs.playerName)}" style="flex:1;min-width:0;" />
+                <button id="btn-play-local" class="btn-primary" title="Play solo or 2-player couch co-op right away!">🎮 Play Solo / Local</button>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button id="btn-quick-match" class="btn-teal" style="flex:1;">🌐 Quick Match (2P)</button>
+                <button id="btn-create-room" class="btn-secondary" style="flex:1;">✨ Private Room</button>
+              </div>
             </div>
             <div class="panel">
-              <div style="font-weight:800;margin-bottom:8px;">Join Friend's Room</div>
-              <div style="display:flex;gap:8px;margin-bottom:10px;">
-                <input id="input-room-code" type="text" maxlength="8" placeholder="ROOM CODE" value="${this.escape(this.joinCodeInput)}" style="flex:1;text-transform:uppercase;" />
+              <div style="font-weight:800;margin-bottom:8px;font-size:0.9rem;">Join Friend by Room Code</div>
+              <div style="display:flex;gap:8px;">
+                <input id="input-room-code" type="text" maxlength="8" placeholder="ROOM CODE" value="${this.escape(this.joinCodeInput)}" style="flex:1;text-transform:uppercase;min-width:0;" />
+                <button id="btn-join-room" class="btn-teal">🚀 Join</button>
               </div>
-              <button id="btn-join-room" class="btn-teal" style="width:100%;">🚀 Join Room</button>
             </div>
           </div>
 
@@ -523,7 +756,7 @@ export class AppUI {
                 </div>
               </div>
               <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:0.82rem;color:#cbbde2;">Controls: <code>WASD</code> + <code>Space</code></span>
+                <span style="font-size:0.82rem;color:#cbbde2;">Controls: <code>WASD</code> + <code>Space</code> · <code>L-Shift</code></span>
                 ${me?.role !== 'mover' ? '<button id="btn-pick-mover" class="btn-primary" style="padding:7px 12px;font-size:0.85rem;">Play as Milo</button>' : '<span style="color:#ffd166;font-weight:800;">YOU</span>'}
               </div>
             </div>
@@ -540,7 +773,7 @@ export class AppUI {
                 </div>
               </div>
               <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:0.82rem;color:#cbbde2;">Controls: <code>Arrows</code> + <code>Right Shift</code></span>
+                <span style="font-size:0.82rem;color:#cbbde2;">Controls: <code>Arrows</code> + <code>R-Shift</code>/<code>Enter</code></span>
                 ${me?.role !== 'arms' ? '<button id="btn-pick-arms" class="btn-teal" style="padding:7px 12px;font-size:0.85rem;">Play as Theo</button>' : '<span style="color:#72efdd;font-weight:800;">YOU</span>'}
               </div>
             </div>
@@ -589,11 +822,23 @@ export class AppUI {
             ${
               this.isHost()
                 ? `<button id="btn-start-game" class="btn-primary" ${bothReady ? '' : 'disabled'}>
-                    🎮 Start Game ${partner ? '' : '(Need 2 Players)'}
+                    🎮 Start Online Game ${partner ? '' : '(Need 2nd Player)'}
                    </button>`
                 : `<div style="align-self:center;color:#cbbde2;font-weight:700;">Waiting for Host to start...</div>`
             }
+            ${
+              !partner
+                ? `<button id="btn-lobby-practice" class="btn-secondary">🧪 Practice Solo While Waiting</button>`
+                : ''
+            }
           </div>
+          ${
+            !partner
+              ? `<div style="text-align:center;font-size:0.83rem;color:#cbbde2;margin-top:8px;">
+                  Share Room Code <strong>${r.roomCode}</strong> or click <strong>Copy Invite Link</strong> so a friend can join in a 2nd browser tab or device!
+                 </div>`
+              : ''
+          }
         </div>
       </div>
     `;
@@ -603,16 +848,22 @@ export class AppUI {
     const s = this.latestSnapshot;
     const lv = this.currentLevel;
     const role = this.getLocalRole();
-    const roleBanner =
-      role === 'mover'
-        ? '<span style="color:#ffb703;font-weight:800;">YOU: MILO (WASD + Space)</span>'
-        : '<span style="color:#72efdd;font-weight:800;">YOU: THEO (Arrows + Right Shift)</span>';
+    const roleBanner = this.isLocalPractice
+      ? '<span style="color:#ffd166;font-weight:800;">LOCAL CO-OP: WASD+Space · Arrows+Enter/R-Shift</span>'
+      : role === 'mover'
+      ? '<span style="color:#ffb703;font-weight:800;">YOU: MILO (WASD + Space · L-Shift)</span>'
+      : '<span style="color:#72efdd;font-weight:800;">YOU: THEO (Arrows + R-Shift / Enter)</span>';
 
     const timeVal = s
       ? s.timeRemainingMs !== null
         ? s.timeRemainingMs
         : s.elapsedMs
       : 0;
+    const livesCount = s?.lives ?? 3;
+    const maxLivesCount = s?.maxLives ?? 3;
+    const hearts = '❤️'.repeat(Math.max(0, livesCount)) + '🖤'.repeat(Math.max(0, maxLivesCount - livesCount));
+    const chatDisabled = crazyGames.isChatDisabled();
+    const hasHints = Boolean(lv?.tutorialHints && lv.tutorialHints.length > 0);
 
     return `
       <div class="hud-top">
@@ -621,13 +872,14 @@ export class AppUI {
           <span id="hud-milo-expr" style="font-size:1.3rem;">${EXPR_EMOJI[s?.creature.miloExpr ?? 'happy']}</span>
           <img class="portrait-sm" src="./assets/theo-portrait.jpg" alt="Theo" />
           <span id="hud-theo-expr" style="font-size:1.3rem;">${EXPR_EMOJI[s?.creature.theoExpr ?? 'happy']}</span>
-          <div style="font-size:0.82rem;line-height:1.2;">
+          <div style="font-size:0.8rem;line-height:1.2;">
             <div style="font-weight:800;">${this.escape(lv?.name ?? 'Level')}</div>
             <div>${roleBanner}</div>
           </div>
         </div>
 
         <div class="hud-pill">
+          <span id="hud-lives" class="hearts-row">${hearts}</span>
           <div class="progress-track"><div id="hud-progress-fill" class="progress-fill" style="width:${Math.round((s?.progressRatio ?? 0) * 100)}%"></div></div>
           <span id="hud-stars" style="font-weight:800;color:#ffd166;">⭐ ${s?.collectiblesTaken.length ?? 0}/${s?.totalCollectibles ?? 0}</span>
           <span style="font-weight:800;">⏱️ <span id="hud-timer">${(timeVal / 1000).toFixed(1)}s</span></span>
@@ -635,6 +887,11 @@ export class AppUI {
         </div>
 
         <div class="hud-pill">
+          ${
+            hasHints
+              ? `<button id="btn-toggle-hints" class="btn-secondary" style="padding:5px 10px;font-size:0.82rem;">${this.tutorialsVisible ? '🙈 Hide Hints' : '💡 Hints'}</button>`
+              : ''
+          }
           <button id="btn-pause" class="btn-secondary" style="padding:6px 12px;font-size:0.9rem;">⏸️ Pause</button>
         </div>
       </div>
@@ -658,14 +915,45 @@ export class AppUI {
       ${
         this.showPauseMenu
           ? `<div class="modal-backdrop">
-              <div class="card" style="max-width:440px;text-align:center;">
+              <div class="card" style="max-width:460px;text-align:center;">
                 <h2 style="font-family:Fredoka,sans-serif;color:#ffd166;margin-top:0;">Game Paused</h2>
+                ${
+                  this.isLocalPractice
+                    ? `<div class="panel" style="margin-bottom:10px;text-align:left;">
+                        <label style="font-weight:800;font-size:0.88rem;">Practice Mode / Level:</label>
+                        <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;">
+                          <select id="select-local-mode" style="flex:1;">
+                            <option value="adventure" ${this.localMode === 'adventure' ? 'selected' : ''}>🗺️ Adventure</option>
+                            <option value="chaos" ${this.localMode === 'chaos' ? 'selected' : ''}>⚡ Chaos</option>
+                            <option value="endless" ${this.localMode === 'endless' ? 'selected' : ''}>🔥 Endless</option>
+                          </select>
+                          ${
+                            this.localMode === 'adventure'
+                              ? `<select id="select-local-level" style="flex:1;">
+                                  ${ADVENTURE_LEVELS.map(
+                                    (alv, idx) =>
+                                      `<option value="${idx}" ${this.localLevelIndex === idx ? 'selected' : ''}>${idx + 1}. ${alv.name}</option>`
+                                  ).join('')}
+                                 </select>`
+                              : this.localMode === 'chaos'
+                              ? `<select id="select-local-chaos" style="flex:1;">
+                                  ${CHAOS_VARIANTS.map(
+                                    (cv, idx) =>
+                                      `<option value="${idx}" ${this.localChaosVariant === idx ? 'selected' : ''}>${cv.name}</option>`
+                                  ).join('')}
+                                 </select>`
+                              : ''
+                          }
+                        </div>
+                      </div>`
+                    : ''
+                }
                 <div class="btn-row" style="flex-direction:column;">
                   <button id="btn-resume" class="btn-primary">▶ Resume Disaster</button>
                   <button id="btn-pause-retry" class="btn-teal">🔄 Restart Level</button>
                   <button id="btn-pause-howto" class="btn-secondary">📖 Controls &amp; Guide</button>
                   <button id="btn-pause-settings" class="btn-secondary">⚙️ Audio Settings</button>
-                  <button id="btn-pause-lobby" class="btn-danger">🏠 Return to Lobby</button>
+                  <button id="btn-pause-lobby" class="btn-danger">${this.isLocalPractice ? '🏠 Return to Menu' : '🏠 Return to Lobby'}</button>
                 </div>
               </div>
             </div>`
@@ -674,28 +962,38 @@ export class AppUI {
 
       <div class="hud-bottom">
         ${
-          role === 'mover'
+          this.isLocalPractice || role === 'mover'
             ? `<div class="touch-zone" id="touch-mover">
                 <button class="touch-btn" data-m="left">◀</button>
                 <button class="touch-btn" data-m="right">▶</button>
                 <button class="touch-btn" data-m="jump">⬆</button>
                 <button class="touch-btn" data-m="sprint" style="font-size:0.8rem;">RUN</button>
               </div>`
-            : `<div class="touch-zone" id="touch-arms">
+            : ''
+        }
+        ${
+          this.isLocalPractice || role === 'arms'
+            ? `<div class="touch-zone" id="touch-arms">
                 <button class="touch-btn teal" data-a="left">⬅</button>
                 <button class="touch-btn teal" data-a="up">⬆</button>
                 <button class="touch-btn teal" data-a="down">⬇</button>
                 <button class="touch-btn teal" data-a="right">➡</button>
                 <button class="touch-btn" data-a="grab" style="width:74px;border-radius:18px;font-size:0.85rem;">GRAB</button>
               </div>`
+            : ''
         }
 
-        <div class="emote-bar">
-          <button class="emote-btn" data-emote="laughing" data-label="HAHA!">😂</button>
-          <button class="emote-btn" data-emote="shocked" data-label="WHOA!">😱</button>
-          <button class="emote-btn" data-emote="frustrated" data-label="HOLD ON!">😤</button>
-          <button class="emote-btn" data-emote="celebrating" data-label="NICE!">🎉</button>
-        </div>
+        ${
+          chatDisabled
+            ? '<div></div>'
+            : `<div class="emote-bar">
+                <button class="emote-btn" data-emote="laughing" data-label="HAHA!">😂</button>
+                <button class="emote-btn" data-emote="shocked" data-label="WHOA!">😱</button>
+                <button class="emote-btn" data-emote="frustrated" data-label="HOLD ON!">😤</button>
+                <button class="emote-btn" data-emote="celebrating" data-label="NICE!">🎉</button>
+              </div>`
+        }
+        ${lv?.objectiveText ? `<div class="objective-pill">🎯 ${this.escape(lv.objectiveText)}</div>` : ''}
       </div>
     `;
   }
@@ -730,7 +1028,7 @@ export class AppUI {
                 : ''
             }
             <button id="btn-rematch" class="btn-teal">🔄 Rematch</button>
-            <button id="btn-result-lobby" class="btn-secondary">🏠 Lobby</button>
+            <button id="btn-result-lobby" class="btn-secondary">${this.isLocalPractice ? '🏠 Main Menu' : '🏠 Lobby'}</button>
           </div>
         </div>
       </div>
@@ -755,7 +1053,7 @@ export class AppUI {
           </div>
           <div class="btn-row">
             <button id="btn-retry" class="btn-primary">🔄 Retry Immediately</button>
-            <button id="btn-result-lobby" class="btn-secondary">🏠 Return to Lobby</button>
+            <button id="btn-result-lobby" class="btn-secondary">${this.isLocalPractice ? '🏠 Main Menu' : '🏠 Return to Lobby'}</button>
           </div>
         </div>
       </div>
@@ -852,8 +1150,28 @@ export class AppUI {
       document.getElementById(id)?.addEventListener('click', fn);
     };
 
+    on('btn-play-local', () => this.startLocalPractice('adventure', 0, 0));
+    on('btn-quick-match', () => this.quickMatch());
     on('btn-create-room', () => this.createRoom('adventure'));
     on('btn-join-room', () => this.joinRoom(this.joinCodeInput));
+    on('btn-lobby-practice', () => {
+      if (this.room) {
+        const mode = this.room.mode;
+        const lvIdx = this.room.levelIndex;
+        const chaosVar = this.room.chaosVariant;
+        socket.emit('leave_room');
+        crazyGames.leftRoom();
+        this.startLocalPractice(mode, lvIdx, chaosVar);
+      } else {
+        this.startLocalPractice('adventure', 0, 0);
+      }
+    });
+    on('btn-toggle-hints', () => {
+      soundEngine.play('click');
+      this.tutorialsVisible = !this.tutorialsVisible;
+      this.scene.setTutorialsVisible(this.tutorialsVisible);
+      this.render();
+    });
     on('btn-how-to-play', () => {
       soundEngine.play('click');
       this.showHowToPlay = true;
@@ -934,19 +1252,23 @@ export class AppUI {
     on('btn-pause', () => {
       soundEngine.play('click');
       this.showPauseMenu = true;
-      socket.emit('pause_game', { paused: true });
+      if (!this.isLocalPractice) socket.emit('pause_game', { paused: true });
       this.render();
     });
     on('btn-resume', () => {
       soundEngine.play('click');
       this.showPauseMenu = false;
-      socket.emit('pause_game', { paused: false });
+      if (!this.isLocalPractice) socket.emit('pause_game', { paused: false });
       this.render();
     });
     on('btn-pause-retry', () => {
       soundEngine.play('click');
       this.showPauseMenu = false;
-      socket.emit('retry_level');
+      if (this.isLocalPractice) {
+        this.startLocalPractice();
+      } else {
+        socket.emit('retry_level');
+      }
     });
     on('btn-pause-howto', () => {
       soundEngine.play('click');
@@ -961,11 +1283,28 @@ export class AppUI {
     on('btn-pause-lobby', () => {
       soundEngine.play('click');
       this.showPauseMenu = false;
-      socket.emit('return_lobby');
+      if (this.isLocalPractice) {
+        this.leaveRoom();
+      } else {
+        socket.emit('return_lobby');
+      }
     });
     on('btn-return-lobby-dc', () => {
       soundEngine.play('click');
       socket.emit('return_lobby');
+    });
+
+    document.getElementById('select-local-mode')?.addEventListener('change', (e) => {
+      const val = (e.target as HTMLSelectElement).value as GameMode;
+      this.startLocalPractice(val, this.localLevelIndex, this.localChaosVariant);
+    });
+    document.getElementById('select-local-level')?.addEventListener('change', (e) => {
+      const idx = Number((e.target as HTMLSelectElement).value);
+      this.startLocalPractice('adventure', idx, this.localChaosVariant);
+    });
+    document.getElementById('select-local-chaos')?.addEventListener('change', (e) => {
+      const idx = Number((e.target as HTMLSelectElement).value);
+      this.startLocalPractice('chaos', this.localLevelIndex, idx);
     });
 
     on('btn-next-level', async () => {
@@ -974,7 +1313,15 @@ export class AppUI {
         () => soundEngine.setAdMuted(true),
         () => soundEngine.setAdMuted(false)
       );
-      socket.emit('next_level');
+      if (this.isLocalPractice) {
+        if (this.localMode === 'adventure') {
+          this.startLocalPractice('adventure', (this.localLevelIndex + 1) % ADVENTURE_LEVELS.length);
+        } else {
+          this.startLocalPractice('chaos', 0, (this.localChaosVariant + 1) % CHAOS_VARIANTS.length);
+        }
+      } else {
+        socket.emit('next_level');
+      }
     });
     on('btn-rematch', async () => {
       soundEngine.play('click');
@@ -982,15 +1329,27 @@ export class AppUI {
         () => soundEngine.setAdMuted(true),
         () => soundEngine.setAdMuted(false)
       );
-      socket.emit('retry_level');
+      if (this.isLocalPractice) {
+        this.startLocalPractice();
+      } else {
+        socket.emit('retry_level');
+      }
     });
     on('btn-retry', () => {
       soundEngine.play('click');
-      socket.emit('retry_level');
+      if (this.isLocalPractice) {
+        this.startLocalPractice();
+      } else {
+        socket.emit('retry_level');
+      }
     });
     on('btn-result-lobby', () => {
       soundEngine.play('click');
-      socket.emit('return_lobby');
+      if (this.isLocalPractice) {
+        this.leaveRoom();
+      } else {
+        socket.emit('return_lobby');
+      }
     });
 
     // Settings controls
@@ -1035,9 +1394,15 @@ export class AppUI {
     // Emotes
     document.querySelectorAll<HTMLElement>('.emote-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (crazyGames.isChatDisabled()) return;
         const expr = btn.dataset.emote as CharacterExpression;
         const label = btn.dataset.label || '';
-        socket.emit('send_emote', { expr, label });
+        if (this.isLocalPractice) {
+          this.scene.showEmote('milo', expr, label);
+          this.scene.showEmote('theo', expr, label);
+        } else {
+          socket.emit('send_emote', { expr, label });
+        }
       });
     });
 

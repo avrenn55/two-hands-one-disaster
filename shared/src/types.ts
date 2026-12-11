@@ -176,6 +176,12 @@ export interface HazardDef {
   kind: 'lava' | 'steam' | 'scrap_chute';
 }
 
+export interface CheckpointDef {
+  id: string;
+  x: number;
+  y: number;
+}
+
 export interface TutorialHint {
   x: number;
   y: number;
@@ -189,6 +195,7 @@ export interface LevelDef {
   index: number;
   name: string;
   subtitle: string;
+  objectiveText?: string;
   theme: LevelTheme;
   width: number;
   height: number;
@@ -203,6 +210,7 @@ export interface LevelDef {
   switches: SwitchDef[];
   collectibles: CollectibleDef[];
   hazards: HazardDef[];
+  checkpoints?: CheckpointDef[];
   tutorialHints?: TutorialHint[];
 }
 
@@ -262,6 +270,10 @@ export interface PhysicsSnapshot {
   elapsedMs: number;
   timeRemainingMs: number | null;
   score: number;
+  lives: number;
+  maxLives: number;
+  activeCheckpointId: string | null;
+  nearbyTarget: { x: number; y: number; kind: 'prop' | 'rope' | 'lever'; label: string } | null;
   collectiblesTaken: string[];
   totalCollectibles: number;
   progressRatio: number;
@@ -291,6 +303,8 @@ export interface GameEventPayload {
     | 'disaster'
     | 'bonk'
     | 'vase_break'
+    | 'checkpoint'
+    | 'respawn'
     | 'reaction';
   x?: number;
   y?: number;
@@ -323,6 +337,10 @@ export interface ClientToServerEvents {
   join_room: (
     payload: { roomCode: string; playerName: string; playerId?: string; cosmetics?: CosmeticId[] },
     ack: (res: { ok: boolean; room?: RoomState; playerId?: string; error?: string }) => void
+  ) => void;
+  quick_match: (
+    payload: { playerName: string; cosmetics?: CosmeticId[] },
+    ack: (res: { ok: boolean; room?: RoomState; playerId?: string; matched?: boolean; error?: string }) => void
   ) => void;
   reconnect_room: (
     payload: { roomCode: string; playerId: string },

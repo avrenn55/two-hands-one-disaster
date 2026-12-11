@@ -153,11 +153,40 @@ describe('PhysicsWorld core mechanics & levels', () => {
     w4.setMoverInput({ left: false, right: true, up: false, down: false, jump: false, sprint: true });
     for (let i = 0; i < 45; i++) w4.step();
     w4.setMoverInput({ left: false, right: false, up: false, down: false, jump: false, sprint: false });
+    expect(w4.getSnapshot().nearbyTarget?.kind).toBe('lever');
     // Aim toward lever and grab!
     w4.setArmsInput({ aimX: 1, aimY: 0, grab: true, throwRequested: false });
     w4.step();
     expect(w4.getSnapshot().switches['lever_conv_1']).toBe(true);
     expect(w4.getSnapshot().conveyorDirs['conv_1']).toBe(-1);
+  });
+
+  it('activates checkpoints in Adventure levels and respawns with decremented lives instead of instant game over', () => {
+    const events: string[] = [];
+    let ended = false;
+    const w2 = new PhysicsWorld('adventure', ADVENTURE_LEVELS[1], {
+      onEvent: (ev) => events.push(ev.type),
+      onLevelComplete: () => {
+        ended = true;
+      },
+      onGameOver: () => {
+        ended = true;
+      },
+    });
+    expect(w2.getSnapshot().lives).toBe(3);
+
+    // Sprint & hop right across planks to cp2_1 and into canyon pit once
+    for (let i = 0; i < 650; i++) {
+      const shouldJump = i % 24 < 3;
+      w2.setMoverInput({ left: false, right: true, up: false, down: false, jump: shouldJump, sprint: true });
+      if (w2.getSnapshot().lives < 3) break;
+      w2.step();
+    }
+    const snapAfterFall = w2.getSnapshot();
+    expect(ended).toBe(false);
+    expect(snapAfterFall.lives).toBe(2);
+    expect(events).toContain('checkpoint');
+    expect(events).toContain('respawn');
   });
 });
 
@@ -251,5 +280,32 @@ describe('Online Multiplayer Socket.IO E2E', () => {
     // Verify p1 still works & clean up
     expect(p1Id).toBeTruthy();
     c2Re.disconnect();
+  });
+
+  it('pairs two players automatically via quick_match', async () => {
+    const url = `http://localhost:${port}`;
+    const q1: TestSocket = ioc(url, { transports: ['websocket'] });
+    const q2: TestSocket = ioc(url, { transports: ['websocket'] });
+    await Promise.all([waitForEvent(q1, 'connect'), waitForEvent(q2, 'connect')]);
+
+    const res1 = await new Promise<{ ok: boolean; room?: { roomCode: string }; matched?: boolean }>((resolve) => {
+      q1.emit('quick_match', { playerName: 'QuickMilo' }, resolve);
+    });
+    expect(res1.ok).toBe(true);
+    expect(res1.matched).toBe(false);
+    const publicCode = res1.room!.roomCode;
+
+    const res2 = await new Promise<{ ok: boolean; room?: { roomCode: string; players: unknown[] }; matched?: boolean }>(
+      (resolve) => {
+        q2.emit('quick_match', { playerName: 'QuickTheo' }, resolve);
+      }
+    );
+    expect(res2.ok).toBe(true);
+    expect(res2.matched).toBe(true);
+    expect(res2.room!.roomCode).toBe(publicCode);
+    expect(res2.room!.players.length).toBe(2);
+
+    q1.disconnect();
+    q2.disconnect();
   });
 });

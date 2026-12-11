@@ -22,6 +22,8 @@ export interface SceneTouchState {
 export class GameScene extends Phaser.Scene {
   private level: LevelDef | null = null;
   private localRole: PlayerRole = 'mover';
+  private localDualMode = false;
+  private tutorialsVisible = true;
   private rig: SharedCreatureRig | null = null;
 
   private bgLayer: Phaser.GameObjects.Graphics | null = null;
@@ -30,6 +32,8 @@ export class GameScene extends Phaser.Scene {
   private ropeLayer: Phaser.GameObjects.Graphics | null = null;
   private portalLayer: Phaser.GameObjects.Graphics | null = null;
   private hintContainer: Phaser.GameObjects.Container | null = null;
+  private tutorialCards: Phaser.GameObjects.Container[] = [];
+  private nearbyTargetBadge: Phaser.GameObjects.Text | null = null;
 
   private bodySprites = new Map<string, Phaser.GameObjects.Container>();
   private collectibleNodes = new Map<string, Phaser.GameObjects.Container>();
@@ -104,6 +108,10 @@ export class GameScene extends Phaser.Scene {
         this.touchInput.arms.grab = false;
       }
     });
+    window.addEventListener('blur', () => {
+      this.touchInput.mover = { left: false, right: false, up: false, down: false, jump: false, sprint: false };
+      this.touchInput.arms = { aimX: 0, aimY: 0, grab: false, throwRequested: false };
+    });
   }
 
   public bindInputEmitters(
@@ -123,6 +131,13 @@ export class GameScene extends Phaser.Scene {
     this.isPaused = paused;
   }
 
+  public setTutorialsVisible(visible: boolean): void {
+    this.tutorialsVisible = visible;
+    for (const card of this.tutorialCards) {
+      card.setVisible(visible);
+    }
+  }
+
   public setCosmetics(milo: CosmeticId[], theo: CosmeticId[]): void {
     this.miloCosmetics = milo;
     this.theoCosmetics = theo;
@@ -132,6 +147,7 @@ export class GameScene extends Phaser.Scene {
   public drawMenuBackdrop(): void {
     this.clearLevelObjects();
     this.level = null;
+    this.localDualMode = false;
     this.cameras.main.stopFollow();
     this.cameras.main.setScroll(0, 0);
     this.cameras.main.setBounds(0, 0, 1280, 720);
@@ -151,13 +167,18 @@ export class GameScene extends Phaser.Scene {
   public startLevel(
     level: LevelDef,
     initialSnapshot: PhysicsSnapshot,
-    role: PlayerRole
+    role: PlayerRole,
+    localDualMode = false
   ): void {
     this.clearLevelObjects();
     this.level = level;
     this.localRole = role;
+    this.localDualMode = localDualMode;
     this.latestSnapshot = initialSnapshot;
     this.isPaused = false;
+    this.lastMoverSig = '';
+    this.lastArmsSig = '';
+    this.prevGrabKey = false;
 
     this.bgLayer = this.add.graphics().setDepth(0);
     this.staticLayer = this.add.graphics().setDepth(5);
@@ -197,6 +218,9 @@ export class GameScene extends Phaser.Scene {
     this.ropeLayer = null;
     this.portalLayer = null;
     this.hintContainer = null;
+    this.tutorialCards = [];
+    this.nearbyTargetBadge?.destroy();
+    this.nearbyTargetBadge = null;
 
     this.bodySprites.forEach((c) => c.destroy());
     this.bodySprites.clear();
@@ -276,6 +300,18 @@ export class GameScene extends Phaser.Scene {
         this.cameras.main.shake(260, 0.01);
         this.spawnBurst(ev.x ?? 0, ev.y ?? 0, 0x64dfdf, 18);
         this.showFloatingPopup(ev.x ?? 0, (ev.y ?? 0) - 45, 'SMASH!', '#ff595e');
+        break;
+      case 'checkpoint':
+        soundEngine.play('checkpoint');
+        this.spawnBurst(ev.x ?? 0, ev.y ?? 0, 0x06d6a0, 12);
+        this.showFloatingPopup(ev.x ?? 0, (ev.y ?? 0) - 55, ev.label || 'CHECKPOINT!', '#80ffdb');
+        this.rig?.miloPuppet.showBubble('🚩', 'SAVED!');
+        break;
+      case 'respawn':
+        soundEngine.play('respawn');
+        this.cameras.main.shake(140, 0.004);
+        this.spawnBurst(ev.x ?? 0, ev.y ?? 0, 0x72efdd, 10);
+        this.showFloatingPopup(ev.x ?? 0, (ev.y ?? 0) - 55, ev.label || 'RESPAWN!', '#ffd166');
         break;
     }
   }
@@ -370,7 +406,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   private emitPlayerInputs(forceHeartbeat: boolean): void {
-    if (this.localRole === 'mover' && this.onMoverSend) {
+    const emitMover = this.localDualMode || this.localRole === 'mover';
+    const emitArms = this.localDualMode || this.localRole === 'arms';
+
+    if (emitMover && this.onMoverSend) {
       const m = this.touchInput.mover;
       const payload: MoverInput = {
         left: Boolean(this.keys.a?.isDown || m.left),
@@ -388,7 +427,9 @@ export class GameScene extends Phaser.Scene {
         this.lastMoverSig = sig;
         this.onMoverSend(payload);
       }
-    } else if (this.localRole === 'arms' && this.onArmsSend) {
+    }
+
+    if (emitArms && this.onArmsSend) {
       const a = this.touchInput.arms;
       const kx = (this.keys.right?.isDown ? 1 : 0) - (this.keys.left?.isDown ? 1 : 0);
       const ky = (this.keys.down?.isDown ? 1 : 0) - (this.keys.up?.isDown ? 1 : 0);
@@ -562,7 +603,54 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // Switches wires (visual connection to linked doors / conveyors) + labels
+    g.lineStyle(3, 0xffd166, 0.35);
+    for (const sw of level.switches) {
+      if (sw.targetDoorId) {
+        const door = level.platforms.find((p) => p.doorId === sw.targetDoorId);
+        if (door) {
+          this.drawDashedLine(g, sw.x, sw.y, door.x, door.y + door.h * 0.25, 10, 8);
+        }
+      }
+      if (sw.toggleConveyorIds) {
+        for (const cid of sw.toggleConveyorIds) {
+          const conv = level.platforms.find((p) => p.id === cid);
+          if (conv) {
+            this.drawDashedLine(g, sw.x, sw.y, conv.x, conv.y, 10, 8);
+          }
+        }
+      }
+      if (sw.label && this.hintContainer) {
+        const swLbl = this.add
+          .text(sw.x, sw.y - 38, sw.label, {
+            fontFamily: 'Fredoka, Nunito, sans-serif',
+            fontSize: '12px',
+            fontStyle: 'bold',
+            color: '#ffd166',
+            backgroundColor: '#160d26bb',
+            padding: { x: 6, y: 3 },
+          })
+          .setOrigin(0.5);
+        this.hintContainer.add(swLbl);
+      }
+    }
+
+    if (level.exit.x > 0 && this.hintContainer) {
+      const exitLbl = this.add
+        .text(level.exit.x, level.exit.y - level.exit.h * 0.65, 'EXIT PORTAL', {
+          fontFamily: 'Fredoka, Nunito, sans-serif',
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: '#80ffdb',
+          backgroundColor: '#160d26cc',
+          padding: { x: 7, y: 3 },
+        })
+        .setOrigin(0.5);
+      this.hintContainer.add(exitLbl);
+    }
+
     // Tutorial signs
+    this.tutorialCards = [];
     if (level.tutorialHints && this.hintContainer) {
       for (const hint of level.tutorialHints) {
         const card = this.add.container(hint.x, hint.y);
@@ -593,8 +681,31 @@ export class GameScene extends Phaser.Scene {
           .setOrigin(0.5);
 
         card.add([bg, title, body]);
+        card.setVisible(this.tutorialsVisible);
+        this.tutorialCards.push(card);
         this.hintContainer.add(card);
       }
+    }
+  }
+
+  private drawDashedLine(
+    g: Phaser.GameObjects.Graphics,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    dashLen: number,
+    gapLen: number
+  ): void {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const total = Math.hypot(dx, dy);
+    if (total < 1) return;
+    const step = dashLen + gapLen;
+    for (let dist = 0; dist < total; dist += step) {
+      const a = dist / total;
+      const b = Math.min(1, (dist + dashLen) / total);
+      g.lineBetween(x1 + dx * a, y1 + dy * a, x1 + dx * b, y1 + dy * b);
     }
   }
 
@@ -766,14 +877,60 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 4. Arm Aim Ring for Player 2
+    // Checkpoints
+    if (this.level.checkpoints) {
+      for (const cp of this.level.checkpoints) {
+        const active = snap.activeCheckpointId === cp.id;
+        pg.lineStyle(4, 0xedf2f4, 1);
+        pg.lineBetween(cp.x, cp.y, cp.x, cp.y - 68);
+        pg.fillStyle(active ? 0x06d6a0 : 0x7b6d8d, 1);
+        pg.lineStyle(2, 0x1a2642, 1);
+        const wave = active ? Math.sin(this.animTime * 7) * 4 : 0;
+        pg.fillTriangle(cp.x + 2, cp.y - 66, cp.x + 36, cp.y - 54 + wave, cp.x + 2, cp.y - 42);
+        pg.strokeTriangle(cp.x + 2, cp.y - 66, cp.x + 36, cp.y - 54 + wave, cp.x + 2, cp.y - 42);
+      }
+    }
+
+    // 4. Arm Aim Ring, Grab Magic Tether & Nearby Target Highlight
     const dg = this.dynamicLayer!;
     dg.clear();
-    if (this.localRole === 'arms') {
-      const hx = (snap.creature.leftHand.x + snap.creature.rightHand.x) * 0.5;
-      const hy = (snap.creature.leftHand.y + snap.creature.rightHand.y) * 0.5;
+    const showArmAim = this.localRole === 'arms' || this.localDualMode;
+    const hx = (snap.creature.leftHand.x + snap.creature.rightHand.x) * 0.5;
+    const hy = (snap.creature.leftHand.y + snap.creature.rightHand.y) * 0.5;
+    if (showArmAim) {
       dg.lineStyle(2.5, 0x72efdd, 0.65);
       dg.strokeCircle(hx, hy, 22 + Math.sin(this.animTime * 8) * 3);
+    }
+
+    if (snap.creature.heldPropId) {
+      const heldBody = snap.bodies.find((b) => b.id === snap.creature.heldPropId);
+      if (heldBody) {
+        dg.lineStyle(4, 0x80ffdb, 0.55);
+        dg.lineBetween(hx, hy, heldBody.x, heldBody.y);
+      }
+    }
+
+    if (snap.nearbyTarget && (showArmAim || snap.nearbyTarget.kind === 'lever')) {
+      const nt = snap.nearbyTarget;
+      const pulse = 28 + Math.sin(this.animTime * 9) * 5;
+      dg.lineStyle(3, 0xffd166, 0.85);
+      dg.strokeCircle(nt.x, nt.y, pulse);
+      if (!this.nearbyTargetBadge) {
+        this.nearbyTargetBadge = this.add
+          .text(nt.x, nt.y - 40, nt.label, {
+            fontFamily: 'Fredoka, Nunito, sans-serif',
+            fontSize: '12px',
+            fontStyle: 'bold',
+            color: '#ffd166',
+            backgroundColor: '#160d26dd',
+            padding: { x: 6, y: 2 },
+          })
+          .setOrigin(0.5)
+          .setDepth(35);
+      }
+      this.nearbyTargetBadge.setPosition(nt.x, nt.y - 42).setText(nt.label).setVisible(true);
+    } else if (this.nearbyTargetBadge) {
+      this.nearbyTargetBadge.setVisible(false);
     }
   }
 

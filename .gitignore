@@ -6,4 +6,6 @@ dist
 *.log
 *.key
 *.pem
+*.zip
+*.mp4
 .DS_Store

@@ -64,9 +64,9 @@ body {
   width: 100%;
   height: 100%;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 16px;
+  padding: 12px 16px;
   overflow-y: auto;
 }
 
@@ -74,11 +74,12 @@ body {
   pointer-events: auto;
   background: var(--bg-card);
   border: 3px solid rgba(255, 209, 102, 0.72);
-  border-radius: 24px;
+  border-radius: 22px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
-  padding: 24px 28px;
+  padding: 20px 24px;
   max-width: 880px;
   width: 100%;
+  margin: auto;
   backdrop-filter: blur(8px);
 }
 
@@ -337,18 +338,62 @@ select:focus {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  padding: 10px 14px 14px;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px 12px;
   pointer-events: none;
 }
 
 .emote-bar {
   pointer-events: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   background: rgba(22, 13, 38, 0.82);
   border: 2px solid rgba(255, 255, 255, 0.18);
   border-radius: 14px;
   padding: 5px 8px;
+  max-width: 100%;
+}
+
+.objective-pill {
+  pointer-events: none;
+  background: rgba(22, 13, 38, 0.84);
+  border: 1.5px solid rgba(114, 239, 221, 0.5);
+  color: #fff6e5;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  text-align: center;
+  max-width: 64vw;
+}
+
+.hearts-row {
+  color: #ff595e;
+  font-size: 0.95rem;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1020px) {
+  .hud-top {
+    padding: 6px 8px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .hud-pill {
+    padding: 4px 8px;
+    gap: 6px;
+    font-size: 0.82rem;
+  }
+  .portrait-sm {
+    width: 30px;
+    height: 30px;
+  }
+  .progress-track {
+    width: 68px;
+  }
 }
 
 .emote-btn {
@@ -400,10 +445,17 @@ select:focus {
   inset: 0;
   background: rgba(10, 6, 20, 0.72);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 16px;
+  padding: 12px;
+  overflow-y: auto;
   z-index: 40;
+}
+
+.modal-backdrop .card {
+  margin: auto;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
 }
 
 .stars-row {
@@ -416,15 +468,91 @@ select:focus {
 
 .toast {
   position: fixed;
-  bottom: 20px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
   background: #1f1438;
   border: 2px solid var(--border-gold);
   color: var(--text-light);
-  padding: 10px 18px;
+  padding: 8px 16px;
   border-radius: 14px;
   font-weight: 700;
   z-index: 60;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  max-width: 90vw;
+  text-align: center;
+}
+
+@media (max-height: 580px) {
+  .screen-wrap {
+    padding: 8px 12px;
+  }
+  .card {
+    padding: 14px 18px;
+    border-radius: 18px;
+  }
+  .logo-title {
+    font-size: clamp(1.45rem, 3.6vw, 2.2rem);
+  }
+  .subtitle {
+    margin: 4px 0 10px;
+    font-size: 0.92rem;
+  }
+  .duo-showcase {
+    gap: 10px;
+    margin: 8px 0 10px;
+  }
+  .char-badge {
+    padding: 7px 10px;
+    min-width: 210px;
+  }
+  .portrait {
+    width: 52px;
+    height: 52px;
+  }
+  .panel {
+    padding: 10px 12px;
+  }
+  .btn-row {
+    margin-top: 8px;
+    gap: 8px;
+  }
+  button,
+  .btn {
+    padding: 9px 14px;
+    font-size: 0.92rem;
+  }
+  .hud-top {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .hud-pill {
+    padding: 4px 9px;
+    gap: 7px;
+  }
+}
+
+@media (max-width: 640px) {
+  .hud-top {
+    flex-wrap: wrap;
+  }
+  .objective-pill {
+    display: none;
+  }
+  .card {
+    padding: 14px 14px;
+  }
+  .char-badge {
+    min-width: 0;
+    width: 100%;
+  }
+  .portrait {
+    width: 52px;
+    height: 52px;
+  }
+  .touch-btn {
+    width: 50px;
+    height: 50px;
+    font-size: 1rem;
+  }
 }

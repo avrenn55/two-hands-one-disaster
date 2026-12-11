@@ -4,11 +4,12 @@
 
 ## Implemented Features
 
-1. **SDK Initialization**: `window.CrazyGames.SDK.init()` runs at boot during the Loading Screen with safe fallback outside CrazyGames.
+1. **SDK Initialization & Loading Signals**: `window.CrazyGames.SDK.init()` runs at boot, followed by `SDK.game.loadingStart()` and `SDK.game.loadingStop()` when entering the Main Menu, with safe fallback outside CrazyGames.
 2. **User Information**: `SDK.user.getUser()` automatically pre-fills the player's CrazyGames username if signed in.
 3. **Gameplay Signals**:
-   - `SDK.game.gameplayStart()` fires when a level or challenge begins.
-   - `SDK.game.gameplayStop()` fires on Level Complete, Game Over, or leaving back to Menu/Lobby.
+   - `SDK.game.gameplayStart()` fires when a level begins or resumes from pause.
+   - `SDK.game.gameplayStop()` fires on pause, Level Complete, Game Over, or leaving back to Menu/Lobby.
+   - `SDK.game.happytime()` fires on Level Complete.
 4. **Multiplayer Rooms & Friend Invites**:
    - `SDK.game.updateRoom({ roomId, isJoinable, inviteParams })` keeps room joinability synced (joinable in 1/2 lobby, closed once 2/2 or in-game).
    - `SDK.game.leftRoom()` runs when leaving a room.

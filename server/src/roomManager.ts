@@ -25,6 +25,7 @@ interface InternalPlayer extends RoomPlayer {
 
 interface InternalRoom {
   roomCode: string;
+  isPublic: boolean;
   mode: GameMode;
   levelIndex: number;
   chaosVariant: number;
@@ -99,6 +100,7 @@ export class RoomManager {
 
         const room: InternalRoom = {
           roomCode: code,
+          isPublic: false,
           mode,
           levelIndex: 0,
           chaosVariant: 0,
@@ -179,6 +181,88 @@ export class RoomManager {
       const publicState = this.toPublicRoom(room);
       ack({ ok: true, room: publicState, playerId });
       this.io.to(code).emit('room_state', publicState);
+    });
+
+    socket.on('quick_match', (payload, ack) => {
+      try {
+        this.detachSocket(socket);
+        const rawName = (payload?.playerName || '').trim().slice(0, 18);
+
+        for (const room of this.rooms.values()) {
+          if (
+            room.isPublic &&
+            room.status === 'lobby' &&
+            room.players.length === 1 &&
+            room.players[0].connected
+          ) {
+            const name = rawName || 'Player 2';
+            const playerId = generatePlayerId();
+            const hostRole = room.players[0].role;
+            const assignedRole: PlayerRole = hostRole === 'mover' ? 'arms' : 'mover';
+            const player: InternalPlayer = {
+              playerId,
+              socketId: socket.id,
+              name,
+              role: assignedRole,
+              ready: false,
+              isHost: false,
+              connected: true,
+              cosmetics: Array.isArray(payload?.cosmetics) ? payload.cosmetics.slice(0, 4) : [],
+              disconnectTimer: null,
+            };
+            room.players.push(player);
+            this.socketToRoom.set(socket.id, { roomCode: room.roomCode, playerId });
+            socket.join(room.roomCode);
+
+            const publicState = this.toPublicRoom(room);
+            ack({ ok: true, room: publicState, playerId, matched: true });
+            this.io.to(room.roomCode).emit('room_state', publicState);
+            return;
+          }
+        }
+
+        let code = generateCode();
+        while (this.rooms.has(code)) code = generateCode();
+        const name = rawName || 'Player 1';
+        const playerId = generatePlayerId();
+        const player: InternalPlayer = {
+          playerId,
+          socketId: socket.id,
+          name,
+          role: 'mover',
+          ready: false,
+          isHost: true,
+          connected: true,
+          cosmetics: Array.isArray(payload?.cosmetics) ? payload.cosmetics.slice(0, 4) : [],
+          disconnectTimer: null,
+        };
+        const room: InternalRoom = {
+          roomCode: code,
+          isPublic: true,
+          mode: 'adventure',
+          levelIndex: 0,
+          chaosVariant: 0,
+          status: 'lobby',
+          pausedBy: null,
+          players: [player],
+          hostId: playerId,
+          unlockedCosmetics: new Set(),
+          totalStars: 0,
+          bestEndlessScore: 0,
+          world: null,
+          tickTimer: null,
+          tickParity: 0,
+        };
+        this.rooms.set(code, room);
+        this.socketToRoom.set(socket.id, { roomCode: code, playerId });
+        socket.join(code);
+
+        const publicState = this.toPublicRoom(room);
+        ack({ ok: true, room: publicState, playerId, matched: false });
+        this.io.to(code).emit('room_state', publicState);
+      } catch {
+        ack({ ok: false, error: 'Quick match failed. Please try creating a private room.' });
+      }
     });
 
     socket.on('reconnect_room', (payload, ack) => {

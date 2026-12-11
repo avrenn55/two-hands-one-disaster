@@ -9,6 +9,7 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
     index: 0,
     name: 'The Training Room',
     subtitle: 'Two brains, one wobbly body — learn the ropes!',
+    objectiveText: 'Grab the Wooden Crate and drop it on the orange plate to unlock the Exit!',
     theme: 'workshop',
     width: 2250,
     height: 820,
@@ -85,6 +86,10 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
       { id: 'c1_3', x: 1985, y: 580, kind: 'gear' },
     ],
     hazards: [],
+    checkpoints: [
+      { id: 'cp3_1', x: 770, y: 475 },
+      { id: 'cp3_2', x: 1940, y: 495 },
+    ],
     tutorialHints: [
       {
         x: 220,
@@ -124,6 +129,7 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
     index: 1,
     name: 'The Wobbly Bridge',
     subtitle: 'Swaying planks, swinging ropes, and questionable balance!',
+    objectiveText: 'Cross the swaying bridge, swing across the canyon ropes, and pull the Gate Lever!',
     theme: 'canyon',
     width: 2650,
     height: 920,
@@ -145,7 +151,7 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
       // Seesaw platform on middle island leading up
       { id: 'seesaw_2', x: 1220, y: 525, w: 220, h: 22, kind: 'seesaw' },
       // Safety lower canyon mushroom pad in case they slip during rope swing
-      { id: 'safety_ledge', x: 1680, y: 775, w: 240, h: 40, kind: 'bouncy', bounceFactor: 1.55, label: 'BOUNCE SAVE' },
+      { id: 'safety_ledge', x: 1680, y: 765, w: 300, h: 42, kind: 'bouncy', bounceFactor: 1.58, label: 'BOUNCE SAVE' },
       // Far cliff
       { id: 'cliff_far', x: 2270, y: 630, w: 700, h: 140, kind: 'solid' },
       // Door
@@ -187,8 +193,8 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
       },
     ],
     ropes: [
-      { id: 'rope_canyon_1', anchorX: 1550, anchorY: 220, segments: 7, segmentLength: 36 },
-      { id: 'rope_canyon_2', anchorX: 1800, anchorY: 220, segments: 7, segmentLength: 36 },
+      { id: 'rope_canyon_1', anchorX: 1515, anchorY: 205, segments: 8, segmentLength: 36 },
+      { id: 'rope_canyon_2', anchorX: 1785, anchorY: 205, segments: 8, segmentLength: 36 },
     ],
     switches: [
       {
@@ -204,10 +210,14 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
     ],
     collectibles: [
       { id: 'c2_1', x: 720, y: 500, kind: 'star' },
-      { id: 'c2_2', x: 1675, y: 400, kind: 'star' },
+      { id: 'c2_2', x: 1655, y: 390, kind: 'star' },
       { id: 'c2_3', x: 2150, y: 420, kind: 'gear' },
     ],
     hazards: [],
+    checkpoints: [
+      { id: 'cp2_1', x: 1090, y: 530 },
+      { id: 'cp2_2', x: 1990, y: 520 },
+    ],
     tutorialHints: [
       {
         x: 1510,
@@ -226,6 +236,7 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
     index: 2,
     name: 'The Giant Kitchen',
     subtitle: 'Tiny creature, huge butter, bouncing Jell-O, and runaway meatballs!',
+    objectiveText: 'Pull open the Cupboard, grab the Giant Spoon Key, and place it on the Stove Plate!',
     theme: 'kitchen',
     width: 2750,
     height: 950,
@@ -245,8 +256,8 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
       // Slippery butter zone on counter
       { id: 'k_butter_zone', x: 960, y: 512, w: 210, h: 14, kind: 'slippery', friction: 0.02, label: 'BUTTER SLICK' },
       // Cupboard frame housing the Spoon Key
-      { id: 'cupboard_top', x: 1260, y: 340, w: 170, h: 28, kind: 'solid' },
-      { id: 'cupboard_back', x: 1335, y: 430, w: 24, h: 160, kind: 'solid' },
+      { id: 'cupboard_top', x: 1265, y: 325, w: 180, h: 28, kind: 'solid' },
+      { id: 'cupboard_back', x: 1345, y: 420, w: 24, h: 175, kind: 'solid' },
       // Gap with giant bouncy Jell-O pad
       { id: 'k_jelly_pad', x: 1650, y: 650, w: 140, h: 42, kind: 'bouncy', bounceFactor: 1.5, label: 'BERRY JELL-O' },
       // Giant Stove & Dining Counter
@@ -349,6 +360,10 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
       { id: 'c3_3', x: 1960, y: 410, kind: 'gear' },
     ],
     hazards: [],
+    checkpoints: [
+      { id: 'cp3_1', x: 770, y: 475 },
+      { id: 'cp3_2', x: 1940, y: 495 },
+    ],
     tutorialHints: [
       {
         x: 1180,
@@ -368,6 +383,7 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
     index: 3,
     name: 'The Crazy Factory',
     subtitle: 'Reverse conveyors, dodge moving gears, and catch the Power Core!',
+    objectiveText: 'Flip the Lever to reverse the belt, ride the lifts, and slot a Power Core into the Exit Socket!',
     theme: 'factory',
     width: 2850,
     height: 950,
@@ -390,7 +406,7 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
       { id: 'f_mid', x: 1740, y: 580, w: 380, h: 60, kind: 'solid' },
       { id: 'conv_2', x: 1760, y: 536, w: 320, h: 26, kind: 'conveyor', conveyorSpeed: 2.3, label: 'CORE BELT' },
       // Delivery bounce pad
-      { id: 'f_bounce', x: 2040, y: 660, w: 120, h: 32, kind: 'bouncy', bounceFactor: 1.45, label: 'STEAM BOUNCE' },
+      { id: 'f_bounce', x: 2045, y: 640, w: 150, h: 34, kind: 'bouncy', bounceFactor: 1.5, label: 'STEAM BOUNCE' },
       // Final factory deck
       { id: 'f_end', x: 2460, y: 585, w: 700, h: 85, kind: 'solid' },
       // Factory Door
@@ -465,7 +481,11 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
       { id: 'c4_3', x: 2040, y: 470, kind: 'gear' },
     ],
     hazards: [
-      { id: 'haz_chute', x: 1960, y: 830, w: 200, h: 55, kind: 'scrap_chute' },
+      { id: 'haz_chute', x: 1900, y: 845, w: 140, h: 50, kind: 'scrap_chute' },
+    ],
+    checkpoints: [
+      { id: 'cp4_1', x: 890, y: 625 },
+      { id: 'cp4_2', x: 1620, y: 505 },
     ],
     tutorialHints: [
       {
@@ -492,6 +512,7 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
     index: 4,
     name: 'The Escape',
     subtitle: 'Everything at once! Survive the Arcane Tower & board the Airship!',
+    objectiveText: 'Ride the Turbo Spring, swing the Arcane Rope, grab the Master Core, and lock the Airship Gate!',
     theme: 'tower',
     width: 3150,
     height: 1000,
@@ -586,6 +607,10 @@ export const ADVENTURE_LEVELS: LevelDef[] = [
     ],
     hazards: [
       { id: 'haz_lava_5', x: 1580, y: 950, w: 720, h: 60, kind: 'lava' },
+    ],
+    checkpoints: [
+      { id: 'cp5_1', x: 860, y: 475 },
+      { id: 'cp5_2', x: 2180, y: 490 },
     ],
   },
 ];

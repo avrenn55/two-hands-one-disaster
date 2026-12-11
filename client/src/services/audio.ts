@@ -12,6 +12,8 @@ export type SoundEffect =
   | 'disaster'
   | 'bonk'
   | 'vase_break'
+  | 'checkpoint'
+  | 'respawn'
   | 'victory'
   | 'game_over';
 
@@ -19,6 +21,7 @@ export type MusicMood = 'none' | 'menu' | 'adventure' | 'chaos';
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private musicGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private musicVol = 0.45;
@@ -26,23 +29,56 @@ class SoundEngine {
   private userMuted = false;
   private platformMuted = false;
   private adMuted = false;
+  private backgroundMuted = false;
   private currentMood: MusicMood = 'none';
   private musicTimer: number | null = null;
   private stepIdx = 0;
+  private lastPlayedAt = new Map<SoundEffect, number>();
+  private visibilityBound = false;
+
+  private bindVisibilityMute(): void {
+    if (this.visibilityBound || typeof document === 'undefined') return;
+    this.visibilityBound = true;
+    const syncVisibility = () => {
+      const hidden = document.hidden;
+      this.backgroundMuted = hidden;
+      this.applyVolumes();
+    };
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('blur', () => {
+      if (document.hidden) {
+        this.backgroundMuted = true;
+        this.applyVolumes();
+      }
+    });
+    window.addEventListener('focus', () => {
+      this.backgroundMuted = document.hidden;
+      this.applyVolumes();
+    });
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
+    this.bindVisibilityMute();
     if (!this.ctx) {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
       this.ctx = new AC();
+      this.compressor = this.ctx.createDynamicsCompressor();
+      this.compressor.threshold.setValueAtTime(-16, this.ctx.currentTime);
+      this.compressor.knee.setValueAtTime(18, this.ctx.currentTime);
+      this.compressor.ratio.setValueAtTime(6, this.ctx.currentTime);
+      this.compressor.attack.setValueAtTime(0.005, this.ctx.currentTime);
+      this.compressor.release.setValueAtTime(0.12, this.ctx.currentTime);
+      this.compressor.connect(this.ctx.destination);
+
       this.musicGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
-      this.musicGain.connect(this.ctx.destination);
-      this.sfxGain.connect(this.ctx.destination);
+      this.musicGain.connect(this.compressor);
+      this.sfxGain.connect(this.compressor);
       this.applyVolumes();
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' && !this.backgroundMuted) {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -78,7 +114,7 @@ class SoundEngine {
   }
 
   public isEffectivelyMuted(): boolean {
-    return this.userMuted || this.platformMuted || this.adMuted;
+    return this.userMuted || this.platformMuted || this.adMuted || this.backgroundMuted;
   }
 
   private applyVolumes(): void {
@@ -147,6 +183,12 @@ class SoundEngine {
 
   public play(sfx: SoundEffect): void {
     if (this.isEffectivelyMuted()) return;
+    const perfNow = performance.now();
+    const cooldownMs = sfx === 'land' || sfx === 'bonk' ? 140 : sfx === 'click' ? 40 : 65;
+    const prev = this.lastPlayedAt.get(sfx) ?? 0;
+    if (perfNow - prev < cooldownMs) return;
+    this.lastPlayedAt.set(sfx, perfNow);
+
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     const now = ctx.currentTime;
@@ -195,6 +237,14 @@ class SoundEngine {
       case 'vase_break':
         this.tone(ctx, 980, 280, 0.22, 'sawtooth', 0.45, now);
         this.tone(ctx, 740, 190, 0.25, 'square', 0.35, now + 0.05);
+        break;
+      case 'checkpoint':
+        this.tone(ctx, 523.3, 659.3, 0.1, 'triangle', 0.42, now);
+        this.tone(ctx, 659.3, 1046.5, 0.16, 'sine', 0.48, now + 0.08);
+        break;
+      case 'respawn':
+        this.tone(ctx, 440, 280, 0.14, 'triangle', 0.38, now);
+        this.tone(ctx, 290, 520, 0.18, 'sine', 0.42, now + 0.12);
         break;
       case 'victory':
         [523.3, 659.3, 784.0, 1046.5].forEach((f, idx) => {
